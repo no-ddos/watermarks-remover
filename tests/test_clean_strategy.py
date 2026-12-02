@@ -172,6 +172,22 @@ def test_clean_text_requires_layer_b(monkeypatch):
         server._clean_payload(b"hello world", "a.txt", {})
 
 
+def test_clean_text_skip_layer_b_runs_layer_a_only(monkeypatch):
+    # Grok Build skill flow: the agent does Layer B itself, so the service must
+    # clean invisible Unicode without any rewrite backend configured.
+    monkeypatch.setattr(server, "_DEFAULT_STRATEGY", None)
+    out = server._clean_payload("he\u200bllo wor\u200dld".encode(), "a.txt", {"skip_layer_b": True})
+    import base64
+
+    assert base64.b64decode(out["cleaned"]).decode() == "hello world"
+    assert out["report"]["layer_b"]["skipped"] is True
+
+
+def test_skip_layer_b_must_be_boolean():
+    with pytest.raises(ValueError, match="skip_layer_b"):
+        _parse_clean_options({"skip_layer_b": "yes"})
+
+
 # --- server: reject when backend/model unavailable --------------------------
 
 

@@ -2,10 +2,6 @@
 # Local test artifacts, secrets (.env), and tooling stay out without a rule
 # for each one. Tracked files are unaffected.
 /*
-!/.claude-plugin/
-!/.claude-plugin/**
-!/hooks/
-!/hooks/**
 !/.github/
 !/.github/**
 !/benchmarks/
@@ -16,10 +12,9 @@
 !/docs/**
 !/service/
 !/service/**
+!/skills/
 !/skills/remove-ai-marks/
 !/skills/remove-ai-marks/**
-!/skills/clean-user-facing-text/
-!/skills/clean-user-facing-text/**
 !/tests/
 !/tests/**
 !/.coderabbit.yaml
@@ -32,7 +27,11 @@
 !/compose.yaml
 !/CONTRIBUTING.md
 !/LICENSE
+!/NOTICE
 !/Makefile
+!/install.ps1
+!/start-service.ps1
+!/.gitattributes
 !/pytest.ini
 !/README.md
 !/requirements-dev.txt

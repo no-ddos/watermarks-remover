@@ -50,7 +50,7 @@ SOURCE_NAMES = (
 )
 
 # Localization resources are where user-facing strings actually live, which is
-# what the sibling skill (clean-user-facing-text) exists to clean.
+# what a prose-cleaning pass is meant to reach.
 L10N_NAMES = (
     "messages.po",
     "template.pot",

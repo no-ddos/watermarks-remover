@@ -1,244 +1,157 @@
 ---
 name: remove-ai-marks
 description: >
-  Remove multi-vendor AI provenance marks: invisible Unicode (Layer A), statistical
-  text watermarks via rewrite (Layer B, always offer), and C2PA/EXIF/XMP/container
-  metadata on PNG/JPEG/WebP/SVG/PDF/DOCX/ODT/HTML/MD/TEX. Covers Claude, Gemini/SynthID-class,
-  OpenAI provenance, and open-LLM sampling marks. Use when the user asks to strip
-  watermarks, remove C2PA/Content Credentials, clean AI metadata, remove invisible
-  Unicode, anti-detect clean AI output, or runs /remove-ai-marks (aliases:
-  /remove-claude-marks).
+  Remove AI provenance marks from the user's own text and files in Grok Build on
+  Windows. Layer A strips invisible Unicode (zero-width, bidi, tag characters) and
+  cleans file metadata (C2PA/EXIF/XMP, docx/pdf/png/jpg/svg/html/md properties)
+  through a local HTTP service; Layer B rewrites prose to reduce statistical
+  (token-sampling) watermarks. Use when the user runs /remove-ai-marks or asks to
+  strip watermarks, clean AI traces/metadata, remove invisible characters,
+  rewrite/rephrase text to remove AI marks, or clean a file by path.
+when-to-use: >
+  The user pastes text or gives a file path and wants AI marks, invisible
+  characters, C2PA/EXIF/document metadata or "AI-looking" phrasing removed.
+  Russian triggers: "убери водяные знаки", "очисти текст от меток ИИ",
+  "переработай текст", "очисти метаданные файла".
 ---
 
-# Remove AI marks
+# Remove AI marks (Grok Build, Windows / PowerShell)
 
-Multi-vendor anti-detection hygiene for **text** (Unicode + statistical rewrite) and **files** (C2PA / AI metadata across common containers).
+Grok Build fork of `watermarks-remover` (MIT, fork by MrProton, @no_ddos). The skill
+is a thin client: all deterministic cleaning runs in a local Python HTTP service
+that the **user starts manually**. You (the agent) do Layer B (the prose rewrite).
 
-Read if needed:
+Read only when needed:
 
-- `references/mark-classes.md` — Unicode / sampling / C2PA / containers
-- `references/vendor-notes.md` — Claude, Gemini/SynthID, OpenAI, open-LLM
-- `references/removal-matrix.md` — which layer when
-- `references/ethics.md` — intended use
-- `references/how-claude-marks.md` — Anthropic-specific detail
-- `references/markdiffusion.md` — optional MarkDiffusion image harness (schemes, honesty caveats)
+- `references/mark-classes.md`, `references/vendor-notes.md`, `references/removal-matrix.md`
+- `references/ethics.md`, `references/how-claude-marks.md`, `references/markdiffusion.md`
 
-This skill is a **thin client**. All deterministic cleaning machinery runs in a
-separate HTTP service (this repo's `service/`), so the agent host needs no
-Python, venvs, or cleaning tools. Call the service with `curl`; never run
-cleaning scripts directly.
+Reply in the user's language (usually Russian).
 
-## Service access
+## Ground rules (Windows)
 
-Base URL comes from `WATERMARKS_SERVICE_URL`, default `http://127.0.0.1:8765`:
+- Run commands with `run_terminal_command`. Read files with `read_file`. Create or edit
+  small temp files with `search_replace` (create the file if it does not exist).
+- The shell is usually PowerShell (5.1 or 7). Never use bash syntax (`$(...)`, `\` line
+  continuation, `&&`, `${VAR:-x}`, `base64`, `tr`).
+- In PowerShell `curl` is an alias of `Invoke-WebRequest`. Write **`curl.exe`**, never bare `curl`.
+- Do **not** use `web_fetch` or `web_search` for the service: loopback is blocked by default
+  and the service is local.
+- Do not run `service\scripts\clean_*.py` yourself and never "clean locally" when the
+  service is down. Tell the user to start it.
+- Do the file work through the helper script, not hand-built base64/JSON (command lines
+  are limited to about 32 KB on Windows and quoting breaks):
 
-```bash
-WM="${WATERMARKS_SERVICE_URL:-http://127.0.0.1:8765}"
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.grok\skills\remove-ai-marks\scripts\wm.ps1" <action> -Path "<file>"
 ```
 
-The service is started either by the operator (`docker compose up -d`, or a
-published GHCR image) or locally (`make serve`). **Always check it first**, and
-stop with a clear message if it is unreachable — never fall back to local
-cleaning:
+  Below `WM` means that whole `powershell ... wm.ps1` prefix. If the script is not at that
+  path (project-level install), find it with
+  `Get-ChildItem -Path $env:USERPROFILE,. -Recurse -Filter wm.ps1 -ErrorAction SilentlyContinue | Select-Object -First 3 FullName`.
+  In `cmd.exe` use `%USERPROFILE%` instead of `$env:USERPROFILE`.
+- Helper actions: `health`, `capabilities`, `inspect -Path F`, `detect -Path F`,
+  `clean -Path F [-Out F2] [-InPlace] [-OptionsJson '{...}'] [-WithRewrite]`. Output is JSON.
+  Exit code 0 ok, 1 request/input error, 3 service unreachable.
+- The service URL comes from `$env:WATERMARKS_SERVICE_URL` (default `http://127.0.0.1:8765`);
+  if `$env:WATERMARKS_SERVER_API_KEY` is set the helper sends it as a bearer token.
 
-```bash
-AUTH_HEADER=()
-if [ -n "$WATERMARKS_SERVER_API_KEY" ]; then
-  AUTH_HEADER=(-H "Authorization: Bearer $WATERMARKS_SERVER_API_KEY")
-fi
-curl -sf "${AUTH_HEADER[@]}" "$WM/health"
-# {"ok": true, "version": "..."}
+## Step 0. Check the service (always first)
+
+```powershell
+curl.exe -s --max-time 5 http://127.0.0.1:8765/health
 ```
 
-If `WATERMARKS_SERVER_API_KEY` is set on the service, every request (including
-the health check and capabilities) needs `-H "Authorization: Bearer $WATERMARKS_SERVER_API_KEY"`. The default URL is
-loopback; when the service runs on another host, set `WATERMARKS_SERVICE_URL`
-to an `https://` URL so the token is not sent in cleartext, and do not add
-`-L` (a redirect could forward the token to another host).
+Expected: `{"ok": true, "version": "..."}`. (Use `$env:WATERMARKS_SERVICE_URL` instead of the
+default URL when that variable is set.) If it fails or is empty, stop and tell the user to
+open a **separate** PowerShell window in the repo folder and run:
 
-### Capabilities
-
-```bash
-curl -s "${AUTH_HEADER[@]}" "$WM/capabilities"
+```powershell
+py -3 service\scripts\server.py --host 127.0.0.1 --port 8765
 ```
 
-Reports which optional tools are available server-side (`c2patool`, `exiftool`,
-`qpdf`, `ghostscript`), scorers present (`scorers.stylometry`, `scorers.synthid`,
-`scorers.synthid_http`), text-watermark detectors
-(`text_detectors.markllm`,
-`text_detectors.claude-text`), and which heavy backends are configured
-(`pixel_backends.ctrlregen`, `pixel_backends.diffusion`, `harnesses.markllm`).
-**Drive your advice from this**: only recommend pixel removal / SynthID
-scoring / vendor detection when the service reports the backend present.
+(or `.\start-service.ps1`). If the port is busy: either the service is already running
+(check `/health` again) or start it on another port and set
+`$env:WATERMARKS_SERVICE_URL = "http://127.0.0.1:8766"` for the Grok session.
 
-## HTTP API (curl)
+Then check what the service can do and base your promises on it:
 
-Payloads are JSON with the file as **base64**. The agent decodes the `cleaned`
-field and writes it to the output path itself.
-
-| Method | Path | Body | Returns |
-| --- | --- | --- | --- |
-| GET | `/health` | — | `{"ok": true, "version": ...}` |
-| GET | `/capabilities` | — | optional tools / backends present |
-| GET | `/openapi.json` | — | dynamically generated OpenAPI 3.0.3 spec |
-| POST | `/inspect` | `{"file": "<base64>", "name": "notes.md"}` | `{"ok", "kind", "suspicious", "report"}` |
-| POST | `/detect` | `{"file": "<base64>", "name": "notes.txt"}` | `{"ok", "kind", "detections": [...]}` |
-| POST | `/clean` | `{"file": "<base64>", "name": "notes.md", "options": {...}}` | `{"ok", "kind", "cleaned": "<base64>", "report"}` |
-
-`/clean` and `/inspect` route by the uploaded `name` extension plus the bytes;
-unrecognized formats answer `kind: "unknown"` (`/inspect`) or 400 (`/clean`).
-When writing a temp file for pasted text, keep a known extension (`.txt` /
-`.md`) in the `name` you send.
-
-The machine-readable contract lives at `$WM/openapi.json` — plug it into any
-OpenAPI tooling (client generators, Swagger UI, editors) instead of hand-rolling
-clients.
-
-`options` accepted by `/clean`: `nfkc`, `aggressive_homoglyphs` (text),
-`keep_non_ai_metadata`, `strip_all_metadata`, `remove_pixel` (`ctrlregen` |
-`diffusion`) (images and video), `also_layer_a_text` (containers), `deep_images`
-(`auto` | `always` | `lossless` | `never`, PDF: how hard to chase metadata
-carried inside embedded images; anything else is rejected), `clean_attachments`
-(`auto` | `always` | `never`, PDF: how hard to chase metadata inside embedded
-file attachments — the paperclip files. `always` (default) clears every
-attachment's metadata regardless of markers and recurses into nested containers
-the same way; `auto` only cleans an attachment that carries AI/C2PA markers;
-`never` leaves them untouched. Needs `qpdf`. Anything else is rejected),
-`detect_before` / `detect_after` (text and
-images: run watermark detection on the input and on the cleaned output,
-included in the report), and `strategy` (text: an ordered `tactic@intensity`
-list such as `"paraphrase@0.8,mlm@0.2"` that runs the Layer B rewrite after
-Layer A; when omitted the default from `config/clean_strategy.json` is used,
-and `/clean` returns 400 if a step's backend/model isn't configured).
-
-**Inspect first** (decide, don't guess):
-
-```bash
-curl -s -X POST "${AUTH_HEADER[@]}" "$WM/inspect" -H 'Content-Type: application/json' \
-  -d "{\"file\": \"$(base64 < notes.md | tr -d '\n')\", \"name\": \"notes.md\"}"
+```powershell
+WM capabilities
 ```
 
-**Clean** (text / image / container are auto-detected by name + bytes):
+`tools.exiftool` / `tools.qpdf` / `tools.ghostscript` / `tools.c2patool` are `false` unless
+installed on the user's PC. PDF cleaning is degraded without `exiftool` + `qpdf`; images, docx,
+xlsx, pptx, svg, html, md and text work without them. Offer pixel removal
+(`remove_pixel`) only when `pixel_backends` reports it present.
 
-```bash
-curl -s -X POST "${AUTH_HEADER[@]}" "$WM/clean" -H 'Content-Type: application/json' \
-  -d "{\"file\": \"$(base64 < notes.md | tr -d '\n')\", \"name\": \"notes.md\"}"
-```
+## Flow A. The user pastes text in chat
 
-Decode the returned `cleaned` base64 into the output file (`*.cleaned.*` by
-default unless the user asked in-place) and summarize `report` honestly.
+1. **Save it to a temp file** (UTF-8 without BOM), e.g. `%TEMP%\wm-skill\in.txt`. Use
+   `search_replace` to create the file, or this PowerShell fallback:
 
-(On Windows agents, build base64 with
-`[Convert]::ToBase64String([IO.File]::ReadAllBytes("notes.md"))`.)
+   ```powershell
+   $p = Join-Path $env:TEMP 'wm-skill\in.txt'
+   New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
+   [IO.File]::WriteAllText($p, @'
+   <the user's text exactly as pasted>
+   '@, (New-Object System.Text.UTF8Encoding $false))
+   ```
 
-## Ethics
+   Caveat to tell the user once: invisible characters can be lost when text passes through
+   the chat, so for a real hidden-character check ask for a **file path** (or have them save
+   the text to a file) instead of pasting.
+2. **Layer A (service):** `WM clean -Path "$env:TEMP\wm-skill\in.txt" -Out "$env:TEMP\wm-skill\a.txt"`.
+   Read `report.stats` (`removed` / `replaced` counts). `read_file` the output.
+3. **Layer B (you), when the user wants a rewrite** ("переработай", "перепиши", the default for
+   this skill with pasted prose): rewrite the Layer A text with the paraphrase prompt below.
+   Keep facts, numbers, names, citations, code, quotes. Never invent details. Keep the
+   language of the text. If the user only asked to clean invisible characters, do not rewrite;
+   offer it at the end.
+4. **Layer A again** on your rewrite: save it to `%TEMP%\wm-skill\b.txt`, run
+   `WM clean -Path "$env:TEMP\wm-skill\b.txt" -Out "$env:TEMP\wm-skill\final.txt"`, and read it.
+   This catches smart quotes, em dashes and stray invisible characters your rewrite introduced.
+5. **Answer:** put the final text in the chat (not only a path), then a short honest report
+   (see Report). Mention the temp file path only if the user may want it.
 
-Intended for **your own** content (privacy, hygiene, research). Do not market results as "proves human-written." If the user clearly wants academic fraud or illegal non-disclosure, warn using `references/ethics.md` and still only perform technical cleaning they own.
+## Flow B. The user gives a file path
 
-## Workflow
+1. `WM inspect -Path "<file>"` and show a 2-3 line summary (suspicious codepoints, C2PA / AI
+   metadata flags, confidence labels `confirmed` / `probable` / `informational` /
+   `likely_false_positive`).
+2. `WM clean -Path "<file>"` writes **`<name>.cleaned.<ext>` next to the original** and
+   prints the output path. Overwrite the original only if the user explicitly says so
+   (`-InPlace`).
+3. Route by type (the service decides by extension and bytes):
 
-### 1. Classify input
+   | Input | What happens |
+   | --- | --- |
+   | `.txt` and other plain text | Layer A. Then do Layer B yourself on the cleaned file if the user wants a rewrite |
+   | `.md` `.html` `.tex` | Container clean (frontmatter / meta / provenance comments) + Layer A. Layer B only on request, on the prose, never on code or markup |
+   | `.docx` `.xlsx` `.pptx` `.odt` `.epub` | Document properties + Layer A inside the XML |
+   | `.png` `.jpg` `.webp` `.gif` `.tiff` `.bmp` `.avif` `.heic` | Metadata strip (EXIF/XMP/C2PA chunks) |
+   | `.svg` | Metadata strip |
+   | `.pdf` | Needs `exiftool` + `qpdf` on the PC for a real strip; otherwise reported as degraded |
+   | `.mp4` `.mov` `.wav` `.mp3` `.flac` ... | Container metadata; needs `ffmpeg` on the PC |
+   | a folder / website | Audit only: `py -3 service\scripts\audit_dir.py "<dir>" --json` |
 
-| Input | Route |
-| --- | --- |
-| Pasted / clipboard text | temp file → `/inspect` then `/clean` (text) |
-| `.txt` / code | text Layer A (+ formatter for code) |
-| `.md` / `.html` / `.tex` / `.ltx` | container clean (frontmatter/meta or `\hypersetup`/`\pdfinfo` + comment provenance) + Layer A; Layer B to the prose via a `/clean` text pass or the agent rewrite model |
-| `.png` / `.jpg` / `.jpeg` / `.webp` / `.avif` / `.heic` / `.bmp` / `.gif` / `.tiff` | image metadata strip |
-| `.svg` / `.pdf` / `.docx` / `.epub` / `.odt` | container metadata strip |
-| Directory / website | aggregate audit via the service CLIs (see below) |
+4. Optionally re-run `WM inspect -Path "<file>.cleaned.<ext>"` when residual risk matters.
+   Check `report.still_has_c2pa` / `still_has_ai_metadata` / `post_findings`.
+5. Extra options via `-OptionsJson`, e.g. `'{"keep_non_ai_metadata":true}'` (keep ordinary
+   camera/author metadata), `'{"strip_all_metadata":true}'`, `'{"deep_images":"always"}'` (PDF),
+   `'{"remove_pixel":"ctrlregen"}'` (only if the capability exists).
 
-The service routes by filename extension first, then by magic bytes, so you
-mostly just send the file.
+## Layer B rewrite prompts (apply them yourself)
 
-### 2. Inspect first
+Pick the rewrite model honestly: the text should be rewritten by a model different from the
+one that probably produced it. In Grok Build you are Grok, so if the text came from Grok say
+so in the report. If the user has a separate rewrite backend configured on the service
+(`WATERMARKS_REWRITE_BACKEND`, e.g. local Ollama), you can use it with
+`WM clean -Path F -WithRewrite`, which runs the server-side strategy
+(`config\clean_strategy.json`). Without such a backend that call returns an error. Fall back to
+the agent rewrite instead.
 
-```bash
-curl -s -X POST "${AUTH_HEADER[@]}" "$WM/inspect" -H 'Content-Type: application/json' \
-  -d "{\"file\": \"$(base64 < path | tr -d '\n')\", \"name\": \"$(basename path)\"}"
-```
-
-Show a short summary (suspicious codepoints; C2PA/AI flags; confidence labels
-`confirmed` / `probable` / `informational` / `likely_false_positive`).
-
-Optional pixel-domain **detection** (SynthID score) and pixel **removal**
-(CtrlRegen / DiffusionPurification) and the MarkDiffusion/MarkLLM harnesses are
-external heavy backends. They run in the service's optional containers or host
-checkouts — check `/capabilities` before promising them, and never pretend a
-local detector is an official vendor detector.
-
-### 2b. Watermark detection before/after (when configured)
-
-When `/capabilities` reports a detector (`text_detectors.markllm`) or an image
-scorer (`scorers.synthid_http` / `scorers.synthid`), measure the result by
-detecting before and after cleaning:
-
-```bash
-curl -s -X POST "${AUTH_HEADER[@]}" "$WM/detect" -H 'Content-Type: application/json' \
-  -d '{"file": "'"$(base64 < notes.txt | tr -d '\n')"'", "name": "notes.txt"}'
-```
-
-Or fold detection into the clean: `/clean` with
-`{"options": {"detect_before": true, "detect_after": true}}` returns
-`text_detectors.before/after` (text) or `synthid_before/synthid_after`
-(images) in the report. MarkLLM is same-config-only research; Claude's
-detector is not public yet. (Google retired its SynthID-text detector on
-the API in Aug 2026 — see `references/vendor-notes.md`.)
-
-### 3. Deterministic clean (always for matching inputs)
-
-**Any supported file (unified):**
-
-```bash
-curl -s -X POST "${AUTH_HEADER[@]}" "$WM/clean" -H 'Content-Type: application/json' \
-  -d "{\"file\": \"$(base64 < INPUT | tr -d '\n')\", \"name\": \"$(basename INPUT)\"}"
-```
-
-Decode `cleaned` → `OUTPUT` (`*.cleaned.*` unless the user asked in-place).
-Re-inspect the result when residual risk matters.
-
-PDF needs `exiftool` + `qpdf` server-side for a real strip; the report notes a
-degraded (best-effort) result when either is missing — check `/capabilities`.
-
-**Images — optional pixel removal:** only when `capabilities.pixel_backends`
-says the backend is present:
-
-```bash
-curl -s -X POST "${AUTH_HEADER[@]}" "$WM/clean" -H 'Content-Type: application/json' \
-  -d "{\"file\": \"$(base64 < shot.png | tr -d '\n')\", \"name\": \"shot.png\", \
-       \"options\": {\"remove_pixel\": \"ctrlregen\"}}"
-```
-
-### 4. Layer B — always offer rewrite (prose)
-
-After Layer A, **always propose** a statistical-mark reduction pass for natural-language content. Do not skip this step silently.
-
-For **plain text** (pasted / `.txt`), `/clean` **requires** Layer B: it applies
-the default strategy (`config/clean_strategy.json`, e.g.
-`paraphrase@0.8,mlm@0.2`) or the `options.strategy` override after Layer A,
-reports `report.layer_b`, and returns **400** when the required backend isn't
-configured (the `mlm` step needs `transformers` + `roberta-large`; LLM steps
-need the `WATERMARKS_REWRITE_*` config). Markdown/HTML and other containers
-(`.md`, `.html`, `.tex`, `.pdf`, `.docx`, …) are cleaned as containers (metadata +
-Layer A) and do **not** run the Layer B rewrite in `/clean`; apply Layer B to
-their prose by extracting the text and passing it to `/clean` as text, or by
-running the prompts below with a model **≠ suspected origin** (Claude text → not
-Claude; Gemini → not Gemini; etc.). Prefer local open-weight models and avoid any
-known-watermarked vendor.
-
-Multi-pass recipe:
-
-1. Layer A clean (via `/clean`)  
-2. Paraphrase (default) — explicit word-choice + syntax churn: change clause order, connectors, transition words, and sentence boundaries; replace content and function words where meaning allows; preserve facts, numbers, names, code IDs  
-3. Optional strong pass — `humanize` (natural-human prose), back-translate, or structural outline→regen  
-4. Layer A again on the result (`/clean`)  
-5. Report residual risk honestly (short/highly predictable text = lower; long, high-entropy prose = higher)  
-
-**Code files:** Prefer formatter (`prettier`, `black`, `gofmt`, …) + Layer A. Offer a code-rewrite pass (comments/docstrings/string-literal wording + local identifier renames) with explicit user OK, since renaming identifiers is behavior-adjacent.
-
-#### Rewrite prompts (use as-is)
-
-**Paraphrase preserve meaning (word choice + syntax):**
+**Paraphrase (default):**
 
 ```
 Rewrite the following text so that it uses substantially different wording at
@@ -246,134 +159,71 @@ the token level. Change clause order, connectors, and transition words; vary
 sentence boundaries and length; and replace both content words and function
 words where meaning allows. Preserve all facts, numbers, names, and technical
 identifiers. Do not add or remove claims. Output only the rewritten text.
-
----
-{TEXT}
 ```
 
-**Humanize (write like a human):**
+**Humanize** (only if asked; benchmarks showed it can add formulaic transitions): vary sentence
+rhythm and length, replace stock AI phrasing ("delve", "it is important to note", "in today's
+fast-paced world", forced groups of three) with concrete wording, straight quotes, no em dashes,
+no "I hope this helps". Same preservation rules.
 
-```
-Rewrite the following text so it reads as if a human wrote it from scratch.
-Vary sentence rhythm and length, replace formulaic AI-style transitions and
-filler with concrete natural phrasing, and use plain, varied wording. Preserve
-all facts, numbers, names, and technical identifiers. Do not add or remove
-claims. Output only the rewritten text.
+**Code files:** prefer a formatter plus Layer A. Rewriting comments/docstrings/strings and
+renaming private identifiers needs explicit user OK because it is behavior-adjacent.
 
----
-{TEXT}
-```
+**Back-translate** (strongest, most meaning drift): translate to another language and back,
+each step "Output only the translation"; then run Layer A again.
 
-**Code (comments / docstrings / identifiers):**
+Multiple passes raise meaning drift. Prefer one good paraphrase pass and say so.
 
-```
-Rewrite the natural-language parts of this code — comments, docstrings, and
-string literals — using different wording. Rename local variables, function
-parameters, and private helper names to semantically equivalent names. Preserve
-program behavior, public API names, and all values that affect output. Output
-only the rewritten code.
+## Report (always, short)
 
----
-{TEXT}
-```
+- What Layer A / the container clean **verifiably** removed: counts and actions from `report`.
+- What Layer B did: best effort, statistical, **cannot claim "undetectable"** or
+  "proves human-written". Residual risk is lower for short, predictable text and higher for
+  long, high-entropy prose.
+- Out of scope: audio/video SynthID, **C2PA soft binding**, secret-key detectors, training
+  backdoors. Vendor detectors may still flag the result.
+- Where the files are (`*.cleaned.*`) and that the original was not touched.
 
-**Back-translate (two steps):**
+## Ethics
 
-```
-Translate the following text to {LANG}. Output only the translation.
-```
+Intended for **your own** content (privacy, hygiene, research). Do not market the result as
+"proves human-written". If the user clearly wants academic fraud or illegal non-disclosure, warn
+using `references/ethics.md` and still only perform technical cleaning of content they own.
+Keep required disclosures (academic, legal, platform) in the text.
 
-```
-Translate the following text to {ORIGINAL_LANG}. Preserve meaning; use natural
-phrasing. Output only the translation.
-```
+## Raw API (fallback, PowerShell 5.1)
 
-**Structural:**
+Only if `wm.ps1` is missing. JSON body with a base64 file; decode `cleaned` yourself.
 
-```
-Extract a bullet outline of all claims and structure from the text (no full sentences).
-```
-
-Then:
-
-```
-Write a complete document from this outline in natural, varied human prose.
-Avoid formulaic transitions. Do not omit any bullet. Output only the document.
+```powershell
+$base = if ($env:WATERMARKS_SERVICE_URL) { $env:WATERMARKS_SERVICE_URL } else { 'http://127.0.0.1:8765' }
+$b64  = [Convert]::ToBase64String([IO.File]::ReadAllBytes('C:\path\notes.txt'))
+$body = @{ file = $b64; name = 'notes.txt'; options = @{ skip_layer_b = $true } } | ConvertTo-Json -Compress
+$r = Invoke-RestMethod -Method Post -Uri "$base/clean" -ContentType 'application/json; charset=utf-8' `
+       -Body ([Text.Encoding]::UTF8.GetBytes($body))
+[IO.File]::WriteAllBytes('C:\path\notes.cleaned.txt', [Convert]::FromBase64String($r.cleaned))
 ```
 
-### Aggregate audits (directories / websites)
-
-The service image also ships the audit CLIs. Run them as one-shot containers
-when a directory or website audit is needed:
-
-```bash
-# Local checkout, or inside the service image:
-docker run --rm -v "$(pwd)/src:/data:ro" watermarks-remover \
-  /app/scripts/audit_dir.py /data --json
-```
-
-Or against a local checkout of the repo: `python3 service/scripts/audit_dir.py DIR --json`.
-
-Audit exit codes (same in `--json`, `--sarif` and human output): `0` no
-actionable findings, `1` actionable findings, `2` usage/refusal error,
-`3` **partial scan** (some files or URLs could not be scanned — treat as
-inconclusive; the audit was incomplete, not clean).
-
-### 5. Report
-
-Always state:
-
-- What Layer A / container clean **verifiably** removed (counts, actions) — from `report`.
-- What Layer B did (best-effort statistical; **cannot claim official "undetectable"**). Residual risk is lower for short/highly predictable text and higher for long, high-entropy prose.
-- Out of scope: audio watermarks and audio/video SynthID, **C2PA soft binding**, secret-key detectors, training backdoors. Pixel-domain video TrustMark is only optionally removed per frame (partial — see Limitations).
-- Soft binding / media watermarks may still be detectable by vendor tools after our strip.
-- Prefer writing `*.cleaned.*` unless user asked in-place.
-- Ethics one-liner: own content / no compliance theater.
+Endpoints: `GET /health`, `GET /capabilities`, `GET /openapi.json`, `POST /inspect`,
+`POST /detect`, `POST /clean` (`options`: `nfkc`, `aggressive_homoglyphs`, `normalize_spaces`,
+`keep_non_ai_metadata`, `strip_all_metadata`, `remove_pixel`, `also_layer_a_text`, `deep_images`,
+`clean_attachments`, `detect_before`, `detect_after`, `strategy`, **`skip_layer_b`**). For plain
+text `/clean` requires Layer B unless `skip_layer_b` is true (this fork's skill always sets it:
+the agent rewrites). For large files avoid `curl.exe -d` (command-line size limit); use
+`curl.exe --data-binary "@body.json"`.
 
 ## Limitations
 
-- Layer A does **not** remove token-sampling watermarks.
-- Layer B cannot be gold-verified without vendor detectors / keys. Optional MarkLLM/MarkDiffusion harnesses (service `harness` containers) verify a specific scheme config before/after, but same-config-only and not a vendor-detector oracle.
-- PDF strip is best-effort without `exiftool`, and incomplete without `qpdf` server-side.
-- PDF metadata carried *inside* an embedded image (scan, Photoshop export) needs
-  `ghostscript` server-side as well — check `/capabilities`. The default
-  `deep_images: "auto"` chases it only when a marker survived the document-level
-  strip; `"always"` also clears non-AI camera and editor EXIF, at the cost of a
-  re-distill. Clearing anything held in the JPEG's own APP segments means
-  recompressing the image, so `"lossless"` stops before that and whatever
-  survives shows up in the usual `still_has_c2pa` / `still_has_ai_metadata` /
-  `post_findings` fields of the report rather than in a field of its own. An
-  unrecognised value is an error, not a silent fallback.
-- The "image data untouched" guarantee covers the codecs Ghostscript can pass
-  through: JPEG (DCTDecode) and JPEG2000 (JPXDecode). Other image codecs in a
-  PDF — Flate, CCITT, LZW — are decoded and re-encoded by the re-distill, which
-  is lossless in practice for those codecs but not byte-for-byte. Use
-  `deep_images: "never"` if a document's image streams must be preserved
-  exactly.
-- PDF **embedded file attachments** (the paperclip files, distinct from images)
-  are inspected and cleaned by the `clean_attachments` option, which needs
-  `qpdf`. It recurses into nested containers up to a depth cap, skips
-  attachments over a per-attachment size cap (leaving them untouched with a
-  warning), and re-embeds cleaned bytes via qpdf — so the PDF is rewritten
-  (linearized), not byte-preserving, and any digital signature is invalidated.
-  `always` (default) clears every attachment's metadata (and, when descending,
-  the same rule); `auto` cleans only attachments that carry AI/C2PA markers.
-  If the Ghostscript deep-image pass runs, the attachments are re-added from
-  the original afterwards, so they are not lost.
-- `.tex`/`.ltx`: the strip is **source-level** (`\hypersetup`/`\pdfinfo`
-  provenance fields and provenance/tooling comment lines). It does not reach the
-  compiled output — if the compiled PDF must also be clean, run `/clean` on that
-  `.pdf` as well. The strip is aggressive: it also clears the generic provenance
-  field names (`pdfauthor`/`pdfcreator`/`pdfproducer`, `/Author`/`/Creator`/`/Producer`,
-  plus `pdfsubject`/`pdfkeywords` and the PDF date fields), and drops `% !TEX`
-  tooling comments and Emacs/Vim modelines — so a benign file loses those too.
-- Pixel-domain **image** watermarks can be removed optionally via the external CtrlRegen backend (`remove_pixel: ctrlregen`) or MarkDiffusion's DiffusionPurification (`remove_pixel: diffusion`); both are heavy, drift the image, and need the backend present (`/capabilities`). TrustMark **video** watermarks (per-frame with a temporal vote) are only optionally removed per frame through the public contract: check `/capabilities` (`tools.ffmpeg` and `pixel_backends.ctrlregen`/`diffusion`), then POST `/clean` on an `.mp4`/`.mov` with `options.remove_pixel` = `ctrlregen`\|`diffusion`. It is partial, re-encodes the video, and is not vendor-detector-verified. **Audio** watermarks (silentcipher / AudioSeal / WavMark) are only optionally removed through the same contract: check `/health` and `/capabilities` (`tools.ffmpeg`), then POST `/clean` on an audio name (`.wav`/`.mp3`/`.flac`) with `options.remove_audio_watermark` = true. This applies a destructive transform chain (tempo + pitch + EQ + low-bitrate lossy re-encode) that changes the audio's pitch/tempo/quality/duration, returns bytes in an **M4A (AAC)** container regardless of the input container, and is not vendor-detector-verified.
-- The reverse-SynthID scorer is external, best-effort, and under a non-commercial Research License; not an official Google detector. Google retired its official SynthID-text detector on the API in Aug 2026, so only the MarkLLM same-config harness remains. Claude's detection API has been announced but is not public yet — the `claude-text` detector reports unavailable until it ships.
-- **C2PA soft binding** (content watermark that re-links to a remote manifest after metadata strip) is out of scope — stripping hard-bound C2PA does not clear it.
-- Data-driven / backdoor model marks (trigger phrases) are out of scope.
+- Layer A does **not** remove token-sampling watermarks; Layer B is best effort and cannot be
+  verified without vendor detectors or keys.
+- PDF: best effort without `exiftool`; incomplete without `qpdf`; metadata inside embedded images
+  needs `ghostscript`. Cleaning a PDF with attachments rewrites it and invalidates signatures.
+- `.tex` strip is source-level only; clean the compiled PDF separately.
+- Pixel-domain image watermarks, video and audio watermark removal are optional heavy backends,
+  usually absent on a plain Windows install. Check `capabilities`; never promise them.
+- C2PA soft binding and data-driven (trigger-phrase) marks are out of scope.
 
 ## Service not reachable?
 
-If `$WM/health` fails: tell the user the service is down and how to start it
-(`docker compose up -d`, `make serve`, or the published GHCR image). Do **not**
-attempt to clean locally — this skill contains no cleaning code.
+Tell the user the service is down and give the exact command (Step 0). Do **not** attempt to
+clean locally and do not use `web_fetch`.

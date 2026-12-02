@@ -117,6 +117,9 @@ ALLOWED_CLEAN_OPTIONS = {
     "clean_attachments": str,
     "style": str,
     "strategy": str,
+    # Text only: run Layer A and stop. The calling agent does Layer B itself
+    # (Grok Build skill flow), so no server-side rewrite backend is needed.
+    "skip_layer_b": bool,
 }
 
 # Default Layer B strategy loaded from the strategy config file (overridable by
@@ -1255,14 +1258,18 @@ def _clean_payload(data: bytes, name: str, options: dict[str, Any]) -> dict[str,
             # Layer B is a required step for text cleaning: always apply the
             # default (or per-request) rewrite strategy and reject (400) when no
             # strategy is available or a step's backend/model can't run.
-            strategy = options.get("strategy") or _DEFAULT_STRATEGY
-            if not strategy:
-                raise ValueError(
-                    "Layer B rewrite is required for text cleaning; configure a "
-                    "default strategy (config/clean_strategy.json) or pass "
-                    "options.strategy"
-                )
-            cleaned, layer_b = _apply_layer_b(cleaned, strategy, options)
+            if options.get("skip_layer_b"):
+                # Layer A only; the agent performs the Layer B rewrite itself.
+                layer_b = {"skipped": True, "reason": "skip_layer_b requested (Layer A only)"}
+            else:
+                strategy = options.get("strategy") or _DEFAULT_STRATEGY
+                if not strategy:
+                    raise ValueError(
+                        "Layer B rewrite is required for text cleaning; configure a "
+                        "default strategy (config/clean_strategy.json) or pass "
+                        "options.strategy (or options.skip_layer_b for Layer A only)"
+                    )
+                cleaned, layer_b = _apply_layer_b(cleaned, strategy, options)
             if detect_after:
                 detector_reports["after"] = run_text_detectors(cleaned)
             cleaned_bytes = cleaned.encode("utf-8", errors="surrogateescape")
