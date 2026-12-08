@@ -97,7 +97,12 @@ if (Test-Path -LiteralPath $dest) {
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 Copy-Item -Path (Join-Path $src '*') -Destination $dest -Recurse -Force
 
-foreach ($rel in @('SKILL.md', (Join-Path 'scripts' 'wm.ps1'), (Join-Path 'references' 'ethics.md'))) {
+foreach ($rel in @(
+        'SKILL.md',
+        (Join-Path 'scripts' 'wm.ps1'),
+        (Join-Path 'references' 'ethics.md'),
+        (Join-Path 'humanizer' 'RULES.md'),
+        (Join-Path (Join-Path 'humanizer' 'scripts') 'lint.py'))) {
     if (-not (Test-Path -LiteralPath (Join-Path $dest $rel))) { throw "Install check failed, missing: $rel" }
 }
 Write-Host "[ok] skill installed: $dest"

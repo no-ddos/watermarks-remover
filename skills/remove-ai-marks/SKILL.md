@@ -7,12 +7,14 @@ description: >
   through a local HTTP service; Layer B rewrites prose to reduce statistical
   (token-sampling) watermarks. Use when the user runs /remove-ai-marks or asks to
   strip watermarks, clean AI traces/metadata, remove invisible characters,
-  rewrite/rephrase text to remove AI marks, or clean a file by path.
+  rewrite/rephrase text to remove AI marks, clean a file by path, or WRITE a new
+  text on a topic and immediately humanize and clean it.
 when-to-use: >
   The user pastes text or gives a file path and wants AI marks, invisible
   characters, C2PA/EXIF/document metadata or "AI-looking" phrasing removed.
   Russian triggers: "убери водяные знаки", "очисти текст от меток ИИ",
-  "переработай текст", "очисти метаданные файла".
+  "переработай текст", "очисти метаданные файла", "напиши текст про ...",
+  "сгенерируй и очеловечь", "сделай живым", "humanize".
 ---
 
 # Remove AI marks (Grok Build, Windows / PowerShell)
@@ -27,6 +29,42 @@ Read only when needed:
 - `references/ethics.md`, `references/how-claude-marks.md`, `references/markdiffusion.md`
 
 Reply in the user's language (usually Russian).
+
+## Modes (pick one from the user's request)
+
+| Request | Mode | Flow |
+| --- | --- | --- |
+| pasted text to clean / rework | **Rework** | Flow A (Layer A, paraphrase + humanize by rules, Layer A) |
+| a file path | **File** | Flow B (metadata + Layer A, Layer B on request for text files) |
+| write something new ("напиши", "сочини", "текст про тему X") | **Write** | Flow C (brief, draft, humanize by rules, Layer A) |
+| "очеловечь", "сделай живым", "убери AI-стиль" about given text | **Rework + humanize** | Flow A, Layer B = humanize by rules |
+
+"Humanize" means the rule set of **humanizer-ru** (Serge Shima, MIT) vendored in
+`humanizer/`. Use it for Russian text only. For other languages fall back to the
+plain paraphrase in "Layer B rewrite prompts".
+
+## Humanize by rules (shared step for Rework and Write)
+
+1. Read `humanizer/RULES.md` (process: audit, edit, check; hard bans; voice; what not to
+   touch) and `humanizer/references/patterns.md` (38 patterns with markers and fixes).
+   If `humanizer/knowledge/corrections.md` has entries, its rules win over the defaults
+   but never cancel the hard bans.
+2. **Audit first, do not edit yet.** List findings: quote, pattern number, fix. Look for
+   clusters of signs, not single hits. Text of 5+ paragraphs: outline test (pattern 38).
+3. **Edit only the findings**, in this order: delete water, replace with a fact that is
+   already in the text, rewrite simpler. A synonym for a slop word is not a fix. Never
+   invent facts, numbers, names, quotes or sources; if something is missing, say so.
+4. Add voice only where it fits (varied sentence length, reaction, "я" if appropriate);
+   no fake first person or stance the text does not have.
+5. **Lint the result:**
+   ```powershell
+   py -3 "$env:USERPROFILE\.grok\skills\remove-ai-marks\humanizer\scripts\lint.py" "<file.txt>"
+   ```
+   `ERROR` = hard ban or chatbot copy-paste artefact: fix those places and lint again
+   until there are none. `WARN` = pattern marker: judge in clusters. If Python is
+   unavailable, check the "Жёсткие запреты" list in `humanizer/RULES.md` by hand.
+6. Genre limits: skip humanizing legal and academic-formal text (канцелярит and passive
+   are the genre there) and code; say so and offer only Layer A.
 
 ## Ground rules (Windows)
 
@@ -104,10 +142,15 @@ xlsx, pptx, svg, html, md and text work without them. Offer pixel removal
 2. **Layer A (service):** `WM clean -Path "$env:TEMP\wm-skill\in.txt" -Out "$env:TEMP\wm-skill\a.txt"`.
    Read `report.stats` (`removed` / `replaced` counts). `read_file` the output.
 3. **Layer B (you), when the user wants a rewrite** ("переработай", "перепиши", the default for
-   this skill with pasted prose): rewrite the Layer A text with the paraphrase prompt below.
-   Keep facts, numbers, names, citations, code, quotes. Never invent details. Keep the
-   language of the text. If the user only asked to clean invisible characters, do not rewrite;
-   offer it at the end.
+   this skill with pasted prose). Two passes on the Layer A text:
+   - **3a. Paraphrase** with the prompt below: substantially different wording at the token
+     level, same facts, numbers, names, citations, code, quotes. Never invent details. Keep
+     the language of the text.
+   - **3b. Humanize** the paraphrase with "Humanize by rules" above (Russian text). Do 3b
+     after 3a, not instead of it: the paraphrase changes wording, the rules remove AI style.
+   Save the result to `%TEMP%\wm-skill\b.txt`. If the user only asked to clean invisible
+   characters, do not rewrite; offer it at the end. If the user says "без очеловечивания",
+   do 3a only.
 4. **Layer A again** on your rewrite: save it to `%TEMP%\wm-skill\b.txt`, run
    `WM clean -Path "$env:TEMP\wm-skill\b.txt" -Out "$env:TEMP\wm-skill\final.txt"`, and read it.
    This catches smart quotes, em dashes and stray invisible characters your rewrite introduced.
@@ -141,6 +184,30 @@ xlsx, pptx, svg, html, md and text work without them. Offer pixel removal
    camera/author metadata), `'{"strip_all_metadata":true}'`, `'{"deep_images":"always"}'` (PDF),
    `'{"remove_pixel":"ctrlregen"}'` (only if the capability exists).
 
+## Flow C. Write a new text (topic or brief given in chat)
+
+1. **Brief.** Take topic, genre, length, audience, tone and any facts the user gave. If the
+   topic is missing, ask one short question. For facts you were not given and do not know
+   reliably, do not invent them: write around them or mark a gap `[уточнить: ...]`.
+2. **Draft.** Write the text yourself, following the user's brief. Then save it as UTF-8
+   without BOM to `%TEMP%\wm-skill\draft.txt` (use `search_replace`, or the here-string
+   form from Flow A).
+3. **Humanize** the draft with "Humanize by rules" above (Russian only), save the result to
+   `%TEMP%\wm-skill\human.txt`. Audit the draft, edit only findings, then lint until no
+   `ERROR` remains.
+4. **Layer A (service):** `WM clean -Path "$env:TEMP\wm-skill\human.txt" -Out "$env:TEMP\wm-skill\final.txt"`.
+   This removes invisible Unicode that the agent or the shell may have introduced. Read the
+   result with `read_file`.
+5. **Answer:** the final text in the chat first, then a short report: what Layer A removed
+   (counts), what the humanize pass changed (short list of pattern numbers), lint result
+   (errors / warnings, only if you ran it), and the honest limits below. Save to a file
+   path only if the user asks.
+
+Honest limits for Write mode: the draft is written by the same model (Grok), so Layer B-style
+"rewrite by a different model" does not apply. Layer A is deterministic (invisible characters,
+metadata). Humanizing and cleaning reduce AI-style tells and invisible marks; they do not
+prove human authorship and do not defeat dedicated AI detectors.
+
 ## Layer B rewrite prompts (apply them yourself)
 
 Pick the rewrite model honestly: the text should be rewritten by a model different from the
@@ -161,7 +228,8 @@ words where meaning allows. Preserve all facts, numbers, names, and technical
 identifiers. Do not add or remove claims. Output only the rewritten text.
 ```
 
-**Humanize** (only if asked; benchmarks showed it can add formulaic transitions): vary sentence
+**Generic humanize prompt** (English texts, or if the humanizer-ru rules are unavailable; benchmarks
+showed it can add formulaic transitions; for Russian use "Humanize by rules"): vary sentence
 rhythm and length, replace stock AI phrasing ("delve", "it is important to note", "in today's
 fast-paced world", forced groups of three) with concrete wording, straight quotes, no em dashes,
 no "I hope this helps". Same preservation rules.
