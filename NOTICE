@@ -7,6 +7,12 @@ Changes in this fork: Grok Build-only skill (PowerShell 5.1), wm.ps1 client,
 install.ps1 / start-service.ps1, `skip_layer_b` option in the service,
 removal of Claude / Codex / Cursor / Cowork integrations.
 
-Includes humanizer-ru by Serge Shima (https://github.com/smixs/humanizer-ru),
-MIT License, Copyright (c) 2026 Serge Shima, vendored unmodified in
-skills/remove-ai-marks/humanizer/ (its LICENSE is kept there).
+Includes a merged humanizer in skills/remove-ai-marks/humanizer/, derived from two MIT projects:
+- humanizer-ru by Ilya Utov (https://github.com/ilyautov/humanizer-ru), v3.32.3,
+  Copyright (c) 2026 Ilya Utov: pattern catalog 1-67, register matrix, fact lock, scanner
+  (scan.py, humanizer_metrics), audit/review guides. License text: humanizer/LICENSE-ilyautov.
+- humanizer-ru by Serge Shima (https://github.com/smixs/humanizer-ru), v1.7,
+  Copyright (c) 2026 Serge Shima: forbidden replacements, outline test, overcorrection verdict,
+  patterns 68-75, corrections log. License text: humanizer/LICENSE.
+Changes: rules merged and deduplicated into RULES.md and references/patterns.md, a single lint.py
+(lite stdlib mode plus full mode), MCP server and eval material not included.

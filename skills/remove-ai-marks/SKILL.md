@@ -39,32 +39,31 @@ Reply in the user's language (usually Russian).
 | write something new ("напиши", "сочини", "текст про тему X") | **Write** | Flow C (brief, draft, humanize by rules, Layer A) |
 | "очеловечь", "сделай живым", "убери AI-стиль" about given text | **Rework + humanize** | Flow A, Layer B = humanize by rules |
 
-"Humanize" means the rule set of **humanizer-ru** (Serge Shima, MIT) vendored in
-`humanizer/`. Use it for Russian text only. For other languages fall back to the
-plain paraphrase in "Layer B rewrite prompts".
+"Humanize" means the unified rule set in `humanizer/` (merge of **humanizer-ru** by Ilya Utov
+and **humanizer-ru** by Serge Shima, both MIT; see `humanizer/README.md`). Use it for Russian
+text only. For other languages fall back to the plain paraphrase in "Layer B rewrite prompts".
 
 ## Humanize by rules (shared step for Rework and Write)
 
-1. Read `humanizer/RULES.md` (process: audit, edit, check; hard bans; voice; what not to
-   touch) and `humanizer/references/patterns.md` (38 patterns with markers and fixes).
-   If `humanizer/knowledge/corrections.md` has entries, its rules win over the defaults
-   but never cancel the hard bans.
-2. **Audit first, do not edit yet.** List findings: quote, pattern number, fix. Look for
-   clusters of signs, not single hits. Text of 5+ paragraphs: outline test (pattern 38).
-3. **Edit only the findings**, in this order: delete water, replace with a fact that is
-   already in the text, rewrite simpler. A synonym for a slop word is not a fix. Never
-   invent facts, numbers, names, quotes or sources; if something is missing, say so.
-4. Add voice only where it fits (varied sentence length, reaction, "я" if appropriate);
-   no fake first person or stance the text does not have.
-5. **Lint the result:**
+1. Read `humanizer/RULES.md` (modes, fact lock, register matrix, hard bans, steps, pattern
+   index). Open `humanizer/references/patterns.md` only for the pattern numbers you need
+   (do not load it whole). If `humanizer/knowledge/corrections.md` has entries, they win over
+   the defaults but never cancel hard bans or the fact lock.
+2. **Lint the source first** (Rework only), note the score:
    ```powershell
-   py -3 "$env:USERPROFILE\.grok\skills\remove-ai-marks\humanizer\scripts\lint.py" "<file.txt>"
+   py -3 "$env:USERPROFILE\.grok\skills\remove-ai-marks\humanizer\scripts\lint.py" "<file.txt>" [--genre academic|legal|fiction|news]
    ```
-   `ERROR` = hard ban or chatbot copy-paste artefact: fix those places and lint again
-   until there are none. `WARN` = pattern marker: judge in clusters. If Python is
-   unavailable, check the "Жёсткие запреты" list in `humanizer/RULES.md` by hand.
-6. Genre limits: skip humanizing legal and academic-formal text (канцелярит and passive
-   are the genre there) and code; say so and offer only Layer A.
+3. **Mark findings** (quote, pattern number, action KEEP/TRIM/REPLACE/JOIN/SPLIT), then **edit
+   only the findings**: delete the wrapper, rebuild from the same words, or use a fact that is
+   already in the text. A synonym for a slop word is not a fix. Never invent facts, numbers,
+   names, quotes or sources. Clean text with no findings is returned unchanged.
+4. **Lint the result** (Rework: add `--before "<source.txt>"` for was/now score and the fact
+   lock; exit 2 means a new fact appeared, remove it). Exit 1 = hard ban or chatbot artefact:
+   fix those places and lint again. At most two rounds. Without razdel/pymorphy3 the linter
+   runs in lite mode (no score) and says how to install them; if Python is missing, check the
+   hard-ban table in `RULES.md` by hand.
+5. Genre: pass `--genre`; legal and academic text are not humanized beyond facts and artefacts
+   (RULES.md register matrix); never touch code, tables, URLs, quotes.
 
 ## Ground rules (Windows)
 
@@ -199,7 +198,7 @@ xlsx, pptx, svg, html, md and text work without them. Offer pixel removal
    This removes invisible Unicode that the agent or the shell may have introduced. Read the
    result with `read_file`.
 5. **Answer:** the final text in the chat first, then a short report: what Layer A removed
-   (counts), what the humanize pass changed (short list of pattern numbers), lint result
+   (counts), what the humanize pass changed (short list of pattern numbers), lint result and score was/now
    (errors / warnings, only if you ran it), and the honest limits below. Save to a file
    path only if the user asks.
 

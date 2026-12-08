@@ -78,6 +78,19 @@ grok inspect                                  # remove-ai-marks должен б�
 
 Затем **перезапусти Grok Build** (или открой новую сессию) и в чате введи `/remove-ai-marks`.
 
+## Обновление и запуск (Windows PowerShell)
+
+```powershell
+cd watermarks-remover
+git pull
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+# закрой окно со старым сервисом, потом в отдельном окне:
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-service.ps1
+# затем открой НОВУЮ сессию Grok Build и: /remove-ai-marks напиши текст про ...
+```
+
+`install.ps1` сам ставит пакеты для полного линтера (`razdel`, `pymorphy3`; пропуск: `-NoDeps`). Не поставились: линтер работает в лёгком режиме, ничего не ломается.
+
 ## Примеры в чате
 
 Текст:
@@ -118,8 +131,9 @@ grok inspect                                  # remove-ai-marks должен б�
 ## Режим «написать текст» (+ очеловечивание)
 
 Скилл умеет не только перерабатывать готовый текст, но и **написать новый** и сразу его очеловечить и почистить.
-Правила очеловечивания взяты из [humanizer-ru](https://github.com/smixs/humanizer-ru) (Serge Shima, MIT) и лежат
-в `skills/remove-ai-marks/humanizer/` без изменений.
+Правила очеловечивания объединены из двух MIT-проектов, [ilyautov/humanizer-ru](https://github.com/ilyautov/humanizer-ru) и
+[smixs/humanizer-ru](https://github.com/smixs/humanizer-ru), без повторов: один `RULES.md`, один справочник на 75 паттернов, один линтер
+(`skills/remove-ai-marks/humanizer/`, подробности в его README).
 
 ```
 /remove-ai-marks напиши текст на 300 слов про пользу сна для студентов
@@ -128,10 +142,10 @@ grok inspect                                  # remove-ai-marks должен б�
 Что происходит внутри:
 
 ```
-бриф ──▶ черновик (агент Grok) ──▶ очеловечивание по правилам humanizer-ru
+бриф ──▶ черновик (агент Grok) ──▶ очеловечивание по единым правилам
                                           │
                                           ▼
-                              линтер humanizer-ru (проверка жёстких запретов)
+                              линтер (хард-баны, балл, факт-замок)
                                           │
                                           ▼
                               слой A (сервис: невидимые символы) ──▶ готовый текст в чате
@@ -152,7 +166,7 @@ grok inspect                                  # remove-ai-marks должен б�
 - Очеловечивание убирает стилевые признаки ИИ-текста (канцелярит, шаблонные обороты, ровный ритм), но **не доказывает**,
   что текст написан человеком, и не гарантирует обход детекторов ИИ.
 - Черновик пишет та же модель, что и переписывает (Grok), так что «рерайта другой моделью» здесь нет.
-- Правила humanizer-ru рассчитаны на русский язык. Для других языков используется обычный перефраз.
+- Правила очеловечивания рассчитаны на русский язык. Для других языков используется обычный перефраз.
 
 ## Очистка файлов
 
@@ -205,8 +219,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File skills\remove-ai-marks\scrip
 - Удалены: `.claude-plugin/`, хуки Claude (`hooks/`, `hook_written_file.py`), `install_skill.py`, `install-skill.sh`,
   Cowork-архив, Cursor-интеграция, скилл `clean-user-facing-text`, их тесты и цели Makefile.
 - Оригинальный README сохранён как `docs/UPSTREAM-README.md` (справка по сервису, Docker, бэкендам).
-- Добавлен режим «написать текст»: бриф, черновик, очеловечивание по правилам humanizer-ru (vendored в
-  `skills/remove-ai-marks/humanizer/`, MIT, © Serge Shima), линтер, слой A. Очеловечивание добавлено и в режим переработки.
+- Добавлен режим «написать текст»: бриф, черновик, очеловечивание, линтер, слой A. Очеловечивание добавлено и в режим переработки.
+- Очеловечивание: объединены ilyautov/humanizer-ru и smixs/humanizer-ru (MIT, оба). Единый RULES.md, 75 паттернов, жанры, факт-замок, один линтер (полный режим ставит `install.ps1`).
 
 ## Разработка
 

@@ -1,15 +1,34 @@
-# humanizer-ru (vendored)
+# humanizer (внутри remove-ai-marks)
 
-Vendored, unmodified rule set and linter from
-[smixs/humanizer-ru](https://github.com/smixs/humanizer-ru) (v1.7, commit ff990df), MIT License,
-Copyright (c) 2026 Serge Shima. See `LICENSE` in this folder.
+Один свод правил и один линтер для русского текста. Склейка двух MIT-проектов без дублей:
 
-| File | What it is |
-| --- | --- |
-| `RULES.md` | The upstream `SKILL.md` (process: audit, edit, check; hard bans; voice; output format) |
-| `references/patterns.md` | 38 patterns of AI-style Russian prose with markers and fixes |
-| `knowledge/corrections.md` | Upstream feedback log (rules that override defaults, never hard bans) |
-| `scripts/lint.py` | Deterministic linter, stdlib only. `py -3 scripts\lint.py <file>`; exit 1 = ERROR found |
+- **ilyautov/humanizer-ru** v3.32.3 (© 2026 Ilya Utov): основа. Регистры и жанры, факт-замок, сверка с исходником, 67 паттернов, измеренный сканер (балл, ритм, морфология, структура), аудит, проверяющий.
+- **smixs/humanizer-ru** v1.7 (© Serge Shima): правила «запрещённых замен», outline-тест, детект с вердиктом «обработан инструментом» (сверхкоррекция), запрет математических знаков и разделителей «---», паттерны 68-75, журнал фидбека.
 
-Upstream says its skill is not for writing text from scratch; here it is used as the editing
-step of this fork's Write and Rework flows (see `../SKILL.md`).
+Тексты лицензий: `LICENSE-ilyautov`, `LICENSE` (smixs). Сборка и правки: no-ddos/watermarks-remover (MIT).
+
+## Файлы
+
+| Файл | Зачем |
+|---|---|
+| `RULES.md` | единый свод: режимы, факт-замок, регистры, хард-баны, шаги, Write, индекс паттернов (читает агент) |
+| `references/patterns.md` | 75 паттернов, каждый один раз; читать по номеру |
+| `references/audit.md`, `review.md`, `chat-wrapper.md` | аудит без правки, свежий проверяющий, обвязка чат-бота |
+| `knowledge/corrections.md` | журнал твоего фидбека (сильнее дефолтов, не отменяет запреты) |
+| `scripts/lint.py` | единый вход: `py -3 lint.py файл.txt [--genre ...] [--before исходник.txt] [--json]`, `--self-test` |
+| `scripts/scan.py`, `scripts/humanizer_metrics/` | движок полного режима (от ilyautov, без MCP-сервера) |
+
+## Два режима линтера
+
+- **Лёгкий** (только стандартный Python 3.10+): хард-баны, маркеры, артефакты чат-бота, математические знаки, разделители.
+- **Полный** (нужны `razdel`, `pymorphy3`, `pymorphy3-dicts-ru`; `install.ps1` ставит их через `pip --user`): плюс балл чистоты, ритм, морфология, структура, факт-замок `--before`.
+
+Код выхода: 0 чисто, 1 есть хард-бан, 2 сбой или новый факт при `--before`.
+
+## Что откуда (без повторов)
+
+- Совпало в обоих и взято один раз в версии ilyautov: канцелярит, кальки, «является», размытые авторитеты, раздувание, формульные выводы, негативные параллелизмы, правило трёх, карусель синонимов, ложные диапазоны, подхалимаж, артефакты чат-бота, оговорки, эмодзи, шаблонные переходы и анонсы, фальшивая доверительность и псевдо-глубина, рубленый драматизм, псевдо-терапия, деепричастия, кальки сочетаемости, структура и стопка абзацев.
+- Только у smixs, добавлено как #68-75: цепочки родительных, знаки в прозе, техножаргон, формулы афоризмов, заголовок и пересказ, спекулятивное заполнение, повтор глагола, пассив.
+- Только у ilyautov: регистры и жанровые фильтры, факт-замок, сверка, измеримый сканер, дискурсный слой, следы правок, числа, аудит и проверяющий.
+- Выброшено как дубль: старые 38 паттернов smixs (49 КБ), список слов-маркеров в справочнике (он живёт в `markers.py`), MCP-сервер, дневник правок ilyautov (заменён общим `corrections.md`), eval и браузерное расширение.
+- Конфликт и выбор: риторические вопросы. smixs запрещал, замеры ilyautov показали, что это не маркер ИИ. Взят вариант ilyautov (не правим чужой текст), в своём тексте не злоупотреблять. «Добавь голос» smixs ограничено фактом-замком: живость не дописывается поверх.

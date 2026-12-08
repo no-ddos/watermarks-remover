@@ -7,11 +7,16 @@
   * checks Python 3.10+ (py -3, then python / python3)
   * copies skills\remove-ai-marks into %USERPROFILE%\.grok\skills\remove-ai-marks
     (an existing copy is moved to %USERPROFILE%\.grok\skills-backup\, never deleted)
+  * installs optional linter packages with pip --user (skip with -NoDeps; failure is not fatal)
   * does NOT start the service and does NOT register autostart: start it by hand
     (see the printed command or start-service.ps1)
 
   Run (works even with the default Restricted execution policy):
     powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+
+.PARAMETER NoDeps
+  Skip installing the optional linter packages (razdel, pymorphy3, pymorphy3-dicts-ru; pure Python,
+  pip --user). Without them the humanizer linter runs in lite mode (no score).
 
 .PARAMETER SkillsDir
   Target skills folder. Default: %USERPROFILE%\.grok\skills
@@ -22,7 +27,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$SkillsDir
+    [string]$SkillsDir,
+    [switch]$NoDeps
 )
 
 $ErrorActionPreference = 'Stop'
@@ -102,10 +108,28 @@ foreach ($rel in @(
         (Join-Path 'scripts' 'wm.ps1'),
         (Join-Path 'references' 'ethics.md'),
         (Join-Path 'humanizer' 'RULES.md'),
-        (Join-Path (Join-Path 'humanizer' 'scripts') 'lint.py'))) {
+        (Join-Path (Join-Path 'humanizer' 'scripts') 'lint.py'),
+        (Join-Path (Join-Path 'humanizer' 'references') 'patterns.md'),
+        (Join-Path (Join-Path (Join-Path 'humanizer' 'scripts') 'humanizer_metrics') 'markers.py'))) {
     if (-not (Test-Path -LiteralPath (Join-Path $dest $rel))) { throw "Install check failed, missing: $rel" }
 }
 Write-Host "[ok] skill installed: $dest"
+
+# 2b. Optional linter packages (full mode: score, rhythm, fact lock). Not fatal.
+if (-not $NoDeps) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $py.Exe @($py.Args) -m pip install --user --quiet razdel pymorphy3 pymorphy3-dicts-ru 2>&1 | Out-Null
+        $depsOk = ($LASTEXITCODE -eq 0)
+    } catch { $depsOk = $false }
+    $ErrorActionPreference = $prevEap
+    if ($depsOk) {
+        Write-Host '[ok] linter packages installed (full mode)'
+    } else {
+        Write-Host '[warn] could not install razdel/pymorphy3: linter will run in lite mode. Retry: py -3 -m pip install --user razdel pymorphy3 pymorphy3-dicts-ru'
+    }
+}
 
 # 3. Warnings
 if (-not (Get-Command grok -ErrorAction SilentlyContinue)) {
